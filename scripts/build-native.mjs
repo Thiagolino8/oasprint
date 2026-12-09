@@ -57,6 +57,8 @@ if (backend) {
     // ("cleanup code continues in the function's normal code"). O nível 1 continua no Forge.
     for (const name of ["icu_normalizer", "idna"])
       overrides.push("--config", `profile.release.package.${name}.opt-level=1`);
+    // Com LTO, o executável COFF referencia __imp_ de estáticos de outros crates sem defini-los.
+    overrides.push("--config", "profile.release.lto=false");
   }
 }
 const phases = async () =>
