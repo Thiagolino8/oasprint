@@ -92,7 +92,7 @@ O perfil release usa `opt-level = 2`, LTO completo e uma unidade de geração de
 
 ## Compilação com Forge
 
-Desde a 0.1.5, os binários distribuídos são compilados pelo backend [Forge v0.1.10](https://github.com/0xtlt/forge/releases/tag/v0.1.10) (`rustc_codegen_forge`) com Rust 1.99.1. A CI baixa o arquivo oficial do host, confere o SHA-256 fixado no workflow e usa `backend/1.99.1/` com `cargo -Zcodegen-backend` (`RUSTC_BOOTSTRAP=1`). O perfil release continua o mesmo: `opt-level = 2`, `lto = "fat"`, `codegen-units = 1` e unwind em panics (padrão).
+Desde a 0.1.5, os binários distribuídos são compilados pelo backend [Forge v0.1.10](https://github.com/0xtlt/forge/releases/tag/v0.1.10) (`rustc_codegen_forge`) com Rust 1.99.1. A CI baixa o arquivo oficial do host, confere o SHA-256 fixado no workflow e usa `backend/1.99.1/` com `cargo -Zcodegen-backend` (`RUSTC_BOOTSTRAP=1`). O perfil release continua o mesmo, com os desvios do Windows descritos abaixo: `opt-level = 2`, `lto = "fat"`, `codegen-units = 1` e unwind em panics (padrão).
 
 Escopo: todo crate Rust das dependências normais do executável, no alvo e com as features do release, passa pelo Forge. `scripts/build-native.mjs` compila em diretório novo com `FORGE_TIMINGS_LOG` e falha se algum crate de `cargo tree --edges normal,no-proc-macro --target <alvo>` não tiver a fase `backend`, ou se o executável não tiver a fase `link`. Ficam fora, declaradamente:
 
@@ -106,7 +106,9 @@ Plataformas:
 
 - Linux x64/ARM64 com musl e macOS ARM64 compilam nativamente no runner.
 - macOS x64 (`x86_64-apple-darwin`) é cross-compilado no runner `macos-15` com o backend ARM64, pois o Forge não distribui backend para macOS Intel. Os testes Rust e JavaScript desse alvo rodam sob Rosetta 2; o job `install` em `macos-15-intel` confirma a execução nativa.
-- Windows x64 (`x86_64-pc-windows-msvc`) exige `FORGE_EXPERIMENTAL_WINDOWS=1`. O unwind MSVC do Forge (funclets de `__CxxFrameHandler3`) ainda é experimental. O teste `worker_com_panic_vira_erro`, compilado com Forge em release, prova que um panic em worker vira o erro `Falha no worker OpenAPI.`, com destrutores executados.
+- Windows x64 (`x86_64-pc-windows-msvc`) exige `FORGE_EXPERIMENTAL_WINDOWS=1`. O unwind MSVC do Forge (funclets de `__CxxFrameHandler3`) ainda é experimental. O teste `worker_com_panic_vira_erro`, compilado com Forge em release, prova que um panic em worker vira o erro `Falha no worker OpenAPI.`, com destrutores executados. Dois defeitos do Forge v0.1.10 exigem desvios do perfil apenas nesse alvo, aplicados por `scripts/build-native.mjs`:
+  - `idna` e `icu_normalizer` compilam com `opt-level = 1`. Em nível 2, o Forge recusa o unwind MSVC de funções desses crates (`cleanup code continues in the function's normal code`). Os dois continuam compilados pelo Forge.
+  - LTO desativado. Com LTO, o executável COFF referencia `__imp_` de estáticos de outros crates sem defini-los, e o `link.exe` falha (LNK2019).
 - Código x86-64 gerado pelo Forge exige CPU x86-64-v2 (SSE4.2 e POPCNT) em Linux, macOS e Windows x64.
 
 Em cada alvo, a CI roda `cargo test --release` compilado com Forge e os testes JavaScript contra o binário Forge, antes de empacotar. Para reproduzir localmente, aponte `FORGE_BACKEND` para o backend extraído:
