@@ -62,7 +62,7 @@ const fixture = async (t) => {
 
 void test("release exige todos os pacotes e a tag correspondente à versão", async (t) => {
   const f = await fixture(t);
-  assert.match(run([f.artifacts]), /Validados 7 pacotes/);
+  assert.match(run([f.artifacts]), /Validados 6 pacotes/);
   assert.throws(
     () => run(["--source"], { GITHUB_REF: "refs/tags/v99.0.0" }),
     /Tag e versão divergem/,
@@ -100,7 +100,7 @@ void test("release rejeita dependência pública de nativo com publicação susp
     await copyFile(new URL(`npm/${platform}/package.json`, root), join(directory, "package.json"));
   }
   const unsafe = structuredClone(manifest);
-  unsafe.optionalDependencies["oasprint-win32-arm64"] = manifest.version;
+  unsafe.optionalDependencies["oasprint-win32-x64"] = manifest.version;
   await writeFile(join(source, "package.json"), JSON.stringify(unsafe));
   assert.throws(
     () =>

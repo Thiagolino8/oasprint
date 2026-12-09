@@ -7,29 +7,39 @@ permissions:
   contents: read
 jobs:
   native:
-    strategy: &platforms
+    strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
             package: linux-x64
             target: x86_64-unknown-linux-musl
+            forge: x86_64-unknown-linux-gnu
+            forge-sha256: f60adb6b3b7697d621ac3382e4b6426c4827ce35602b68d8bfb3b8d735cdbf9d
           - runner: ubuntu-24.04-arm
             package: linux-arm64
             target: aarch64-unknown-linux-musl
-          - runner: macos-15-intel
+            forge: aarch64-unknown-linux-gnu
+            forge-sha256: 4a73ff791cccd591cb50ab8eb2d0b92fd28044d4b4fd47aba71c6658e140a4b4
+          # O Forge não distribui backend para macOS Intel: compila em ARM64 e testa sob Rosetta 2.
+          - runner: macos-15
             package: darwin-x64
             target: x86_64-apple-darwin
+            forge: aarch64-apple-darwin
+            forge-sha256: 774fa31a2d416062dbde959a3955ac2f0f8f0c26a86d2223d6ab2049286ba825
           - runner: macos-15
             package: darwin-arm64
             target: aarch64-apple-darwin
+            forge: aarch64-apple-darwin
+            forge-sha256: 774fa31a2d416062dbde959a3955ac2f0f8f0c26a86d2223d6ab2049286ba825
           - runner: windows-latest
             package: win32-x64
             target: x86_64-pc-windows-msvc
-          - runner: windows-11-arm
-            package: win32-arm64
-            target: aarch64-pc-windows-msvc
+            forge: x86_64-pc-windows-msvc
+            forge-sha256: aefe120cc727f285b3da885840199aafe3754218ae8b72f526f7e038d5001e2a
     runs-on: ${{ matrix.runner }}
+    env:
+      FORGE_VERSION: v0.1.10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -37,15 +47,56 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Confere a execução x86_64 sob Rosetta 2
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools make
       - run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - run: rustup target add --toolchain 1.99.1 ${{ matrix.target }}
+      - name: Baixa o backend Forge verificado para Rust 1.99.1
+        shell: bash
+        env:
+          FORGE_HOST: ${{ matrix.forge }}
+          FORGE_SHA256: ${{ matrix.forge-sha256 }}
+        run: |
+          case "$FORGE_HOST" in
+            *-windows-msvc) library=rustc_codegen_forge.dll ;;
+            *-apple-darwin) library=librustc_codegen_forge.dylib ;;
+            *) library=librustc_codegen_forge.so ;;
+          esac
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o forge.tar.gz \
+            "https://github.com/0xtlt/forge/releases/download/$FORGE_VERSION/forge-$FORGE_VERSION-$FORGE_HOST.tar.gz"
+          if command -v sha256sum >/dev/null; then checksum=sha256sum; else checksum="shasum -a 256"; fi
+          echo "$FORGE_SHA256  forge.tar.gz" | $checksum -c -
+          tar -xzf forge.tar.gz "./backend/1.99.1/$library"
+          echo "FORGE_BACKEND=$RUNNER_TEMP/backend/1.99.1/$library" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: node scripts/release.mjs --source
-      - run: pnpm run check
+      - name: Compila com Forge e confere o escopo do backend
+        run: node scripts/build.mjs --target ${{ matrix.target }}
+      - run: pnpm run lint
+      - name: Testa o Rust compilado com Forge em release
+        run: node scripts/build-native.mjs --target ${{ matrix.target }} --test
+      # O launcher escolhe o binário por process.arch: os testes JS do darwin-x64 usam Node x64.
+      - if: matrix.target == 'x86_64-apple-darwin'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: x64
+      - if: matrix.target == 'x86_64-apple-darwin'
+        run: test "$(node -p process.arch)" = x64
+      - name: Testa o JavaScript contra o binário Forge
+        run: pnpm run test
       - run: cargo +1.99.1 fmt --manifest-path native/Cargo.toml --check
       - run: cargo +1.99.1 clippy --manifest-path native/Cargo.toml --locked -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forge-report-${{ matrix.package }}
+          path: .cache/forge-*.tsv
+          if-no-files-found: ignore
       - run: npm pack --ignore-scripts
         working-directory: npm/${{ matrix.package }}
       - if: matrix.package == 'linux-x64'
@@ -83,7 +134,16 @@ jobs:
           path: artifacts/*.tgz
   install:
     needs: package
-    strategy: *platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+          - runner: ubuntu-24.04-arm
+          # Prova a execução nativa do binário x86_64 compilado em ARM64.
+          - runner: macos-15-intel
+          - runner: macos-15
+          - runner: windows-latest
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

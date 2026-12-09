@@ -5,15 +5,10 @@ import path from "node:path";
 
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist");
-// tsrs does not distribute a Windows ARM binary; the installed TS6 compiler does.
-const useTypeScript = process.platform === "win32" && process.arch === "arm64";
-const compiler = path.join(
-  path.dirname(findPackageJSON(useTypeScript ? "typescript" : "tsrs", import.meta.url)),
-  useTypeScript ? "bin/tsc6" : "bin/tsrs",
-);
+const compiler = path.join(path.dirname(findPackageJSON("tsrs", import.meta.url)), "bin/tsrs");
 execFileSync(
   process.execPath,
-  [compiler, "--project", "tsconfig.json", ...(useTypeScript ? [] : ["--fast", "--checkers", "4"])],
+  [compiler, "--project", "tsconfig.json", "--fast", "--checkers", "4"],
   { stdio: "inherit" },
 );
 await Promise.all(

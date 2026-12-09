@@ -116,23 +116,7 @@ fn generate_config(
     let artifacts = if jobs.len() <= 1 {
         jobs.into_iter().map(generate).collect::<Result<Vec<_>>>()?
     } else {
-        thread::scope(|scope| {
-            let handles: Vec<_> = jobs
-                .into_iter()
-                .map(|job| {
-                    let generate = &generate;
-                    scope.spawn(move || generate(job))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| {
-                    handle
-                        .join()
-                        .map_err(|_| "Falha no worker OpenAPI.".to_owned())?
-                })
-                .collect::<Result<Vec<_>>>()
-        })?
+        run_workers(jobs, generate)?
     };
     let mut updated = 0;
     for (output, content, changed, _) in &artifacts {
@@ -153,6 +137,30 @@ fn generate_config(
         );
     }
     Ok(json!({"apis": artifacts.len(), "updated": updated}))
+}
+
+/// Runs each job on its own thread; a panicking worker becomes an error.
+fn run_workers<J: Send, T: Send>(
+    jobs: Vec<J>,
+    work: impl Fn(J) -> Result<T> + Sync,
+) -> Result<Vec<T>> {
+    thread::scope(|scope| {
+        let handles: Vec<_> = jobs
+            .into_iter()
+            .map(|job| {
+                let work = &work;
+                scope.spawn(move || work(job))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .map_err(|_| "Falha no worker OpenAPI.".to_owned())?
+            })
+            .collect()
+    })
 }
 
 fn run() -> Result<()> {
@@ -243,5 +251,42 @@ fn main() -> ExitCode {
             eprintln!("oasprint: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_workers;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Cleanup<'a>(&'a AtomicBool);
+
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn worker_com_panic_vira_erro() {
+        let cleaned = AtomicBool::new(false);
+        let result = run_workers(vec![0, 1, 2], |job| {
+            if job == 1 {
+                // Dropped only while this worker unwinds.
+                let _cleanup = Cleanup(&cleaned);
+                panic!("panic induzido no worker de teste");
+            }
+            Ok(job)
+        });
+        assert_eq!(result, Err("Falha no worker OpenAPI.".to_owned()));
+        assert!(cleaned.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn workers_preservam_ordem_dos_resultados() {
+        assert_eq!(
+            run_workers(vec![3, 1, 2], |job| Ok(job * 2)),
+            Ok(vec![6, 2, 4])
+        );
     }
 }
