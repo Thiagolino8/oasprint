@@ -22,7 +22,16 @@ if (!target) throw new Error(`Plataforma sem build nativo: ${values.target ?? pl
 const cargo = (args, env = process.env) =>
   execFileSync(
     "cargo",
-    ["+1.99.1", ...args, "--manifest-path", "native/Cargo.toml", "--locked", "--target", target],
+    [
+      "+1.99.1",
+      ...args,
+      ...overrides,
+      "--manifest-path",
+      "native/Cargo.toml",
+      "--locked",
+      "--target",
+      target,
+    ],
     { env, stdio: "inherit" },
   );
 
@@ -30,6 +39,7 @@ const cargo = (args, env = process.env) =>
 const backend = process.env.FORGE_BACKEND;
 const targetDir = backend ? ".cache/forge-target" : ".cache/native-target";
 const env = { ...process.env };
+const overrides = [];
 const report = resolve(`.cache/forge-${values.test ? "test" : "build"}-${target}.tsv`);
 if (backend) {
   await mkdir(".cache", { recursive: true });
@@ -41,7 +51,13 @@ if (backend) {
     CARGO_ENCODED_RUSTFLAGS: `-Zcodegen-backend=${resolve(backend)}`,
     FORGE_TIMINGS_LOG: report,
   });
-  if (target.endsWith("-windows-msvc")) env.FORGE_EXPERIMENTAL_WINDOWS = "1";
+  if (target.endsWith("-windows-msvc")) {
+    env.FORGE_EXPERIMENTAL_WINDOWS = "1";
+    // Forge v0.1.10 recusa o unwind MSVC destes crates com MIR e backend em nível 2
+    // ("cleanup code continues in the function's normal code"). O nível 1 continua no Forge.
+    for (const name of ["icu_normalizer", "idna"])
+      overrides.push("--config", `profile.release.package.${name}.opt-level=1`);
+  }
 }
 const phases = async () =>
   new Set(
