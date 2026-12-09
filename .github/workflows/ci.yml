@@ -96,6 +96,7 @@ jobs:
         with:
           name: forge-report-${{ matrix.package }}
           path: .cache/forge-*.tsv
+          include-hidden-files: true
           if-no-files-found: ignore
       - run: npm pack --ignore-scripts
         working-directory: npm/${{ matrix.package }}
